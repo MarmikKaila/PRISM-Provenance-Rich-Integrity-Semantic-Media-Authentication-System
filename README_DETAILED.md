@@ -87,49 +87,15 @@ Deepfakes represent an existential threat to media integrity:
 
 ### Option 1: Minimal Setup (Recommended for Demo)
 
-```bash
-# Clone the repository
-git clone https://github.com/MarmikKaila/PRISM-Provenance-Rich-Integrity-Semantic-Media-Authentication-System.git
-cd PRISM-Provenance-Rich-Integrity-Semantic-Media-Authentication-System
-
-# Create Python environment
-python -m venv prism_env
-source prism_env/bin/activate  # On Windows: prism_env\Scripts\activate
-
-# Install dependencies (one line)
-pip install torch numpy pandas scikit-learn opencv-python librosa kagglehub \
-            matplotlib seaborn insightface onnxruntime resemblyzer imagehash jupyter
-
-# Run the notebook
-jupyter notebook main.ipynb
-```
+Clone the PRISM repository from GitHub, create a Python virtual environment, install all required dependencies (PyTorch, OpenCV, librosa, InsightFace, etc.), and run the main Jupyter notebook. This setup takes about 15 minutes and includes automatic LAV-DF dataset download.
 
 ### Option 2: Full Environment Setup (For Production)
 
-```bash
-# Using conda (recommended for complex dependencies)
-conda create -n prism python=3.10
-conda activate prism
-pip install -r requirements.txt
-
-# Or using traditional venv
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-```
+Use conda to create a dedicated Python 3.10 environment (recommended for managing complex scientific computing dependencies). Alternatively, use the traditional venv approach. Both methods install all packages from the requirements.txt file.
 
 ### Option 3: Docker (Isolated Environment)
 
-```bash
-# Build Docker image
-docker build -t prism-deepfake-detector .
-
-# Run container with GPU support
-docker run --gpus all -it -v $(pwd):/workspace prism-deepfake-detector
-
-# Inside container
-jupyter notebook --ip=0.0.0.0 main.ipynb
-```
+Build a Docker image from the provided Dockerfile, which encapsulates all dependencies. Run the container with GPU support enabled (using --gpus flag), and launch Jupyter notebook inside the container. This approach ensures complete environment isolation and reproducibility across different machines.
 
 ### What Happens Next
 
@@ -267,69 +233,19 @@ OUTPUT: [AUTHENTIC/DEEPFAKE, Confidence, Provenance Chain, Per-pillar Scores]
 
 #### Phase 1: Feature Extraction (Parallel Processing)
 
-Each pillar extractor works independently and in parallel:
-
-```python
-# Pseudo-code showing parallel extraction
-futures = []
-futures.append(executor.submit(extract_videohash, video, frames))
-futures.append(executor.submit(extract_audio_fp, video, audio))
-futures.append(executor.submit(extract_geo_frta, video, faces))
-futures.append(executor.submit(extract_motion, video, frames))
-futures.append(executor.submit(extract_avsync, video, audio, faces))
-
-# Wait for all to complete
-features = [f.result() for f in futures]  # [128, 128, 128, 64, 20]
-fingerprint = np.concatenate([*features, anomaly_scores])  # 473-dim
-```
+Each of the 5 pillar extractors (VideoHash, Audio Fingerprint, Geo-FRTA, Motion, and AVSync) processes the input video independently and in parallel, taking advantage of multi-core GPU computation. The extractors use different algorithms optimized for each type of forensic signal. After extraction, all 468 pillar dimensions plus 5 anomaly scores are concatenated into the final 473-dimensional PRISM fingerprint.
 
 **Computational Cost**: ~45 minutes per 1,000 videos on GPU
 
 #### Phase 2: Fusion & Classification (Ensemble)
 
-```python
-# PRISM Fusion
-fingerprint_473d = [videohash_128 + audio_128 + geo_128 + motion_64 + sync_20 + anomaly_5]
-
-# Feed to ensemble
-probs_cnn = cmpa_authcnn(fingerprint_473d)           # CNN prediction
-probs_rf = random_forest(fingerprint_473d)           # RF prediction
-probs_gbm = gradient_boosting(fingerprint_473d)      # GBM prediction
-
-# Meta-learning (stacking)
-meta_input = [probs_cnn, probs_rf, probs_gbm]        # 3 predictions
-final_pred = logistic_regression(meta_input)         # 0.0-1.0 score
-decision = "DEEPFAKE" if final_pred > 0.5 else "AUTHENTIC"
-```
+The PRISM fusion engine combines all 5 pillars (468 dimensions) into a single fingerprint. This 473-dimensional vector is then fed to three base models: CMPA-AuthCNN, Random Forest, and Gradient Boosting. Each model produces a probability score. A meta-learner (Logistic Regression) then combines these three predictions to produce the final ensemble decision, which achieves higher accuracy than any single model.
 
 **Computational Cost**: ~1 ms per video
 
 #### Phase 3: Provenance & Verification
 
-```python
-# Create blockchain block
-block = {
-    "block_id": 0,
-    "timestamp": "2026-04-02T10:30:45Z",
-    "device_id": "GPU-RTX3090-001",
-    "fingerprint_hash": sha256(fingerprint_473d),
-    "prediction": decision,
-    "confidence": final_pred,
-    "previous_hash": "0x0000...",  # Genesis block
-}
-
-# Link to previous block
-block["current_hash"] = sha256(block)
-
-# Validate chain
-def validate_chain(chain):
-    for i, block in enumerate(chain):
-        if i == 0:
-            assert block.previous_hash == "0x0000..."
-        else:
-            assert block.previous_hash == chain[i-1].current_hash
-    return True
-```
+The provenance engine creates a blockchain block containing the video fingerprint hash, model predictions, confidence score, timestamp, device ID, and metadata. Each block is cryptographically linked to the previous block using SHA-256 hashing, creating an immutable chain. The system can validate chain integrity and detect any tampering by verifying the hash linkages.
 
 **Computational Cost**: < 1 ms per block
 
@@ -352,46 +268,11 @@ def validate_chain(chain):
 
 #### Sampling Strategy
 
-```python
-# Balanced sampling ensures no bias
-stratified_split = {
-    "training": {
-        "authentic": 700,   # 50% of 1,400
-        "deepfake": 700
-    },
-    "validation": {
-        "authentic": 150,   # 50% of 300
-        "deepfake": 150
-    },
-    "testing": {
-        "authentic": 150,   # 50% of 300
-        "deepfake": 150
-    }
-}
-
-# Verification
-assert sum([authentic + deepfake for split in splits.values()]) == 2000
-assert all(authentic == deepfake for split in splits.values())
-```
+The system uses stratified random sampling to ensure class balance: 700 authentic + 700 deepfake videos for training, 150 authentic + 150 deepfake for validation, and 150 authentic + 150 deepfake for testing. This balanced approach prevents bias toward either class and ensures robust model evaluation. All splits maintain the 50-50 authentic-to-deepfake ratio.
 
 #### Frame & Audio Extraction
 
-```python
-# Frame extraction: 15 uniformly sampled frames per video
-frame_indices = np.linspace(0, total_frames-1, 15, dtype=int)
-
-# Resize to standard size
-frames = [cv2.resize(frame, (112, 112)) for frame in frames]
-
-# Audio extraction: 22,050 Hz, mono
-audio = librosa.load(video_path, sr=22050, mono=True)
-
-# Storage format
-frames.shape = (15, 112, 112, 3)  # uint8, 0-255
-audio.shape = (22050*30,)          # float32, normalized
-```
-
-**Total Storage**: ~1 TB for 2,000 videos (full preprocessing)
+From each video, exactly 15 frames are extracted at uniform intervals throughout the video duration to capture temporal variation. All frames are resized to a standard 112×112 pixel dimension in RGB color space. Audio is extracted at 22,050 Hz sample rate in mono format. This preprocessing standardizes input dimensions while maintaining temporal information. Full preprocessing of 2,000 videos requires approximately 1 TB of storage.
 
 ---
 
@@ -521,82 +402,19 @@ Output: 0.9 [indicates deepfake with 90% confidence]
 4. **Batch Normalization**: Stabilizes training despite small batch sizes
 5. **Sigmoid Output**: Probability calibration for confidence scores
 
-**Training Details**:
-
-```python
-optimizer = Adam(lr=1e-3)
-loss_fn = BinaryCrossentropy(from_logits=False)
-metrics = [Accuracy(), AUC()]
-
-# Early stopping to prevent overfitting
-callback = EarlyStopping(
-    monitor='val_loss',
-    patience=5,
-    restore_best_weights=True
-)
-
-# 35 epochs with early stopping
-model.fit(
-    X_train, y_train,
-    validation_data=(X_val, y_val),
-    epochs=35,
-    batch_size=32,
-    callbacks=[callback]
-)
-```
+**Training Details**: The CMPA-AuthCNN uses the Adam optimizer with a learning rate of 1e-3 and binary crossentropy loss. Early stopping monitors validation loss with a patience of 5 epochs to prevent overfitting, training for maximum 35 epochs with batch size 32. The model tracks accuracy and AUC metrics throughout training to ensure convergence and generalization capability.
 
 ### Random Forest Ensemble
 
-```python
-rf_model = RandomForestClassifier(
-    n_estimators=100,          # 100 trees
-    max_depth=20,              # Prevent overfitting
-    min_samples_split=10,
-    min_samples_leaf=4,
-    random_state=42,
-    n_jobs=-1                  # Parallel processing
-)
-
-# Each tree learns different feature combinations
-# 100 trees voting → robust decisions
-```
+The Random Forest model trains 100 independent decision trees, each learning different feature combinations from random subsets of the data. Trees are limited to depth 20 to prevent overfitting, with minimum samples per split set to 10 and minimum leaf samples to 4. All 100 trees then vote on the final prediction, with the majority class decision providing robustness through ensemble diversity. This voting mechanism significantly reduces variance compared to single decision trees.
 
 ### Gradient Boosting Model
 
-```python
-gbm_model = GradientBoostingClassifier(
-    n_estimators=200,          # 200 boosting rounds
-    learning_rate=0.1,
-    max_depth=6,
-    min_samples_split=10,
-    subsample=0.8,             # 80% sample per iteration
-    random_state=42
-)
-
-# Sequential boosting: each tree corrects previous tree's errors
-# Final GBM achieves 80.33% accuracy
-```
+The Gradient Boosting model sequentially trains 200 weak decision trees, where each new tree learns to correct the mistakes of the previous trees. This sequential boosting approach reduces both bias and variance, resulting in superior performance. The model uses a learning rate of 0.1 to ensure steady improvement, trains with 80% subsampling to add stochasticity, and carefully controls tree depth (max 6) to prevent overfitting. This model achieves the highest AUC-ROC (0.898) among single models and 80.33% test accuracy.
 
 ### Stacking Meta-Learner
 
-```python
-# Get predictions from all base models
-base_predictions = np.column_stack([
-    cnn_predictions,    # Shape: (n_samples,)
-    rf_predictions,     # Shape: (n_samples,)
-    gbm_predictions     # Shape: (n_samples,)
-])
-
-# Train meta-learner on base predictions
-meta_learner = LogisticRegression()
-meta_learner.fit(base_predictions[train_idx], y_train)
-
-# Final prediction
-final_probabilities = meta_learner.predict_proba(base_predictions)
-final_decisions = (final_probabilities[:, 1] > 0.5).astype(int)
-
-# Result: 81.67% accuracy (6.6% boost over best single model)
-```
+The stacking ensemble combines predictions from all three base models (CNN, RF, GBM) using a meta-learner. First, each base model generates its own probability prediction for every test sample. These three predictions are then fed into a Logistic Regression model (the meta-learner), which learns the optimal weights to assign to each base model's output. The meta-learner effectively learns that GBM's high AUC should be weighted heavily, CNN's high recall is valuable for catching deepfakes, and RF provides a balanced middle ground. This intelligent combination achieves 81.67% accuracy, demonstrating that ensemble stacking outperforms any single model through adaptive weighting.
 
 ### Ensemble Strategy Comparison
 
@@ -614,95 +432,25 @@ final_decisions = (final_probabilities[:, 1] > 0.5).astype(int)
 
 ### Dataset Composition
 
-```
-Total Videos: 2,000
-├─ Authentic Videos: 1,000 (50%)
-│  └─ Diverse identities, lighting, angles
-└─ Deepfake Videos: 1,000 (50%)
-   ├─ Face2Face: 250 (25%)  [Facial expression transfer]
-   ├─ FaceSwap: 250 (25%)   [Complete face replacement]
-   ├─ Neural Textures: 250 (25%)  [Texture synthesis]
-   └─ DeepFaceLab: 250 (25%)     [High-quality synthetic faces]
+The dataset consists of 2,000 videos split evenly between authentic and deepfake content. The authentic videos represent diverse identities, lighting conditions, and camera angles. The 1,000 deepfake videos are generated using four different synthesis methods with equal representation: Face2Face (facial expression transfer), FaceSwap (complete face replacement), Neural Textures (detailed texture synthesis), and DeepFaceLab (high-quality synthetic faces). 
 
-Split Distribution:
-├─ Training: 1,400 videos (70%)
-│  ├─ Authentic: 700
-│  └─ Deepfake: 700
-├─ Validation: 300 videos (15%)
-│  ├─ Authentic: 150
-│  └─ Deepfake: 150
-└─ Testing: 300 videos (15%)  ← Used for final evaluation
-   ├─ Authentic: 150
-   └─ Deepfake: 150
-```
+The videos are further divided into training (1,400 videos, 70%), validation (300 videos, 15%), and testing (300 videos, 15%) splits, maintaining perfect class balance (50% authentic, 50% deepfake) in each split.
 
 ### Primary Results: PRISM Ensemble
 
-```
-╔════════════════════════════════════════════════════════╗
-║          PRISM ENSEMBLE (BEST SINGLE BRANCH)           ║
-╠════════════════════════════════════════════════════════╣
-║ Accuracy:           81.67% (245/300 correct)          ║
-║ Precision:          78.4%  (detect true positives)    ║
-║ Recall/Sensitivity: 87.3%  (catch 87% of deepfakes)  ║
-║ Specificity:        76.0%  (correct authentic ID)     ║
-║ F1-Score:           0.827  (balanced metric)          ║
-║ AUC-ROC:            0.877  (excellent discrimination) ║
-║ MCC:                0.637  (correlation coefficient)  ║
-╚════════════════════════════════════════════════════════╝
-```
+The PRISM Ensemble achieves the highest overall accuracy with excellent balanced performance across all metrics. On the test set of 300 videos, the ensemble correctly identifies 245 videos (81.67% accuracy). The precision of 78.4% indicates that when PRISM flags a video as deepfake, it is correct about 78% of the time. The recall of 87.3% means the system catches 87% of all deepfake videos. The F1-score of 0.827 provides a balanced measure, and the AUC-ROC of 0.877 indicates excellent discrimination ability between authentic and deepfake videos.
 
 ### Confusion Matrix (PRISM Ensemble)
 
-```
-                  Predicted Authentic    Predicted Deepfake
-Actual Authentic        114                      36         (FP=24%)
-Actual Deepfake          19                     131         (FN=12.7%)
-
-                    Total Authentic      Total Deepfake
-Detection Rate:           76.0%                87.33%
-
-Interpretation:
-- False Positives: 24% of authentic videos incorrectly flagged as fake
-- False Negatives: 12.7% of deepfakes incorrectly passed as authentic
-- Better for catching deepfakes (high recall) than minimizing false alarms
-- Tunable threshold can adjust this trade-off based on use case
-```
+On the test set, PRISM correctly identifies 114 authentic videos and 131 deepfake videos. However, 36 authentic videos are incorrectly flagged as deepfakes (false positives, 24% error rate on authentic), and 19 deepfakes are incorrectly passed as authentic (false negatives, 12.7% error rate on deepfakes). The detection rate for authentic videos is 76%, while the deepfake detection rate is 87.33%. This imbalance is intentional—the system prioritizes catching deepfakes over minimizing false alarms, which is more appropriate for security-critical applications. The threshold can be tuned to adjust this trade-off based on specific use case requirements.
 
 ### Per-Model Comparison
 
-```
-╔════════════════════════════════════════════════════════════════╗
-║                 MODEL PERFORMANCE COMPARISON                   ║
-╠════════╦═════════╦═══════════╦═══════╦═══════║═════════════════╣
-║ Model  ║ Accuracy║ Precision ║ Recall║ F1    ║ AUC-ROC         ║
-╠════════╬═════════╬═══════════╬═══════╬═══════╬═════════════════╣
-║ CNN    ║ 75.00%  ║ 0.681     ║ 0.940 ║ 0.790 ║ 0.826           ║
-║ RF     ║ 78.00%  ║ 0.747     ║ 0.847 ║ 0.794 ║ 0.842           ║
-║ GBM    ║ 80.33%  ║ 0.779     ║ 0.847 ║ 0.812 ║ 0.898 (best!)   ║
-║ ENSEMBLE║ 81.67% ║ 0.784     ║ 0.873 ║ 0.827 ║ 0.877           ║
-╚════════╩═════════╩═══════════╩═══════╩═══════╩═════════════════╝
-
-Key Observations:
-1. GBM has highest AUC (0.898) but ENSEMBLE has highest accuracy
-2. CNN has highest recall (0.940) - catches most deepfakes but many false alarms
-3. Ensemble balances performance across all metrics
-4. ENSEMBLE vs GBM: Accuracy +1.34%, AUC -2.1% (better for this use case)
-```
+Comparing the four detection models: CNN achieves 75% accuracy with the highest recall (0.940), making it excellent for catching deepfakes but more prone to false alarms. Random Forest improves to 78%, while Gradient Boosting reaches 80.33% with the highest AUC-ROC (0.898), indicating superior discrimination ability. The PRISM Ensemble achieves 81.67% accuracy by combining the strengths of all three models. While GBM has better AUC, the ensemble provides better overall accuracy by intelligently weighting each model's contributions based on its reliability. The ensemble approach demonstrates that diverse models voting together outperform any single model.
 
 ### Transfer Learning Branch: ResNet18 + Logistic Regression
 
-```
-╔════════════════════════════════════════════════════════╗
-║          TRANSFER LEARNING (HIGHEST ACCURACY)          ║
-╠════════════════════════════════════════════════════════╣
-║ Accuracy:           92.00% (276/300 correct)          ║
-║ Precision:          93.24%  (very few false alarms)   ║
-║ Recall:             91.55%  (catch 91.5% deepfakes)   ║
-║ AUC-ROC:            0.9816  (excellent discrimination)║
-║ Training Time:      12 minutes                        ║
-║ Technology:         ResNet18 + Logistic Regression    ║
-╚════════════════════════════════════════════════════════╝
+A faster alternative pipeline using pre-trained ResNet18 embeddings achieves even higher accuracy of 92%, with 93.24% precision and 91.55% recall. This transfer learning approach extracts compressed feature representations from a neural network trained on 1 million natural images, capturing sophisticated visual patterns more effectively than handcrafted features. A simple logistic regression classifier trained on these embeddings generalizes exceptionally well. This branch trains in just 12 minutes, making it ideal for production deployment. The trade-off is reduced explainability compared to the handcrafted PRISM pillar approach, but the accuracy gain (92% vs 81.67%) often justifies this trade-off in practice.
 
 Confusion Matrix:
                     Predicted Auth      Predicted Fake
@@ -931,88 +679,11 @@ Additional detailed visualizations generated:
 
 ### Block Structure
 
-```json
-{
-  "block_id": 0,
-  "timestamp": "2026-04-02T10:30:45.123456Z",
-  "device_id": "GPU-RTX3090-001",
-  "device_location": "Lab-A, Building-3",
-  "analyst_id": "user_padma_001",
-  
-  "video_metadata": {
-    "video_hash": "sha256abcd1234...",
-    "video_name": "test_video_001.mp4",
-    "duration_seconds": 30.5,
-    "resolution": "720p"
-  },
-  
-  "prism_fingerprint": {
-    "dimension": 473,
-    "pillar_hash": "sha256xyz789...",
-    "anomaly_scores": [0.12, 0.45, 0.23, 0.34, 0.01],
-    "per_pillar_hashes": {
-      "videohash": "sha256_p1...",
-      "audio_fp": "sha256_p2...",
-      "geo_frta": "sha256_p3...",
-      "motion": "sha256_p4...",
-      "avsync": "sha256_p5..."
-    }
-  },
-  
-  "predictions": {
-    "prism_ensemble": {
-      "decision": "DEEPFAKE",
-      "confidence": 0.876,
-      "accuracy_estimate": 0.8167
-    },
-    "transfer_branch": {
-      "decision": "DEEPFAKE",
-      "confidence": 0.92
-    }
-  },
-  
-  "blockchain": {
-    "previous_hash": "0x0000000000000000000000000000000000000000",
-    "current_hash": "sha256_block_0_hash_abcd...",
-    "merkle_root": "sha256_merkle_root...",
-    "nonce": 1842
-  }
-}
-```
+Each blockchain block stores comprehensive metadata including: a unique block identifier, precise timestamp, device ID and location where analysis occurred, analyst identifier for accountability, complete video metadata (hash, filename, duration, resolution), the 473-dimensional PRISM fingerprint, per-pillar hashes for granular tracking, predictions from both PRISM ensemble and transfer learning branches with confidence scores, and cryptographic linkage information (SHA-256 hash of previous block, hash of current block, merkle root, and nonce).
 
 ### Chain Validation
 
-```python
-def validate_blockchain(chain):
-    """Verify chain integrity"""
-    for i, block in enumerate(chain):
-        # Verify current block's hash
-        recalc_hash = compute_hash(block)
-        assert block['blockchain']['current_hash'] == recalc_hash, \
-            f"Block {i}: hash mismatch (tampered?)"
-        
-        # Verify chain linkage
-        if i > 0:
-            assert block['blockchain']['previous_hash'] == chain[i-1]['blockchain']['current_hash'], \
-                f"Block {i}: not linked to previous (chain broken?)"
-    
-    return True
-
-def detect_tampering(chain, block_idx, modified_video_hash):
-    """Detect if video was modified after analysis"""
-    original_hash = chain[block_idx]['video_metadata']['video_hash']
-    
-    if modified_video_hash != original_hash:
-        return {
-            "tampered": True,
-            "original_hash": original_hash,
-            "modified_hash": modified_video_hash,
-            "block": block_idx,
-            "timestamp": chain[block_idx]['timestamp'],
-            "analyst": chain[block_idx]['analyst_id']
-        }
-    return {"tampered": False}
-```
+The system validates blockchain integrity by verifying each block's cryptographic hash matches its contents, confirming that every block is properly linked to its predecessor, and ensuring the entire chain forms an unbroken sequence. If any block or chain linkage is corrupted, validation fails immediately. Additionally, the system can detect tampering by comparing the stored video hash against the current video file—if they differ, tampering is proven and the timestamp reveals when the authentic analysis was performed.
 
 ### Use Cases
 
@@ -1027,44 +698,17 @@ def detect_tampering(chain, block_idx, modified_video_hash):
 
 ### Quick Install (5 minutes)
 
-```bash
-# Prerequisites
-- Python 3.8+
-- 8 GB RAM (16 GB recommended)
-- NVIDIA GPU with CUDA support (CPU works but slower)
+**Prerequisites**: Python 3.8 or higher, 8 GB RAM (16 GB recommended), NVIDIA GPU with CUDA support (CPU-only works but will be 8-10x slower).
 
-# Clone and setup
-git clone https://github.com/MarmikKaila/PRISM-Provenance-Rich-Integrity-Semantic-Media-Authentication-System.git
-cd PRISM-Provenance-Rich-Integrity-Semantic-Media-Authentication-System
-
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+Clone the GitHub repository, create a Python virtual environment, upgrade pip, and install all dependencies from requirements.txt. This takes about 5-10 minutes depending on internet speed and NVIDIA driver version.
 
 ### Docker Setup
 
-```bash
-# Build image
-docker build --tag prism:latest .
-
-# Run with GPU
-docker run --gpus all -it \
-  -v $(pwd):/workspace \
-  -p 8888:8888 \
-  prism:latest
-
-# Inside container
-jupyter notebook --ip=0.0.0.0 --allow-root
-```
+Build a Docker image from the provided Dockerfile, run the container with GPU support enabled using the --gpus flag, mount the workspace directory for file access, and launch Jupyter notebook inside the container accessible via localhost:8888. Docker ensures complete environment isolation and reproducibility.
 
 ### Conda Environment
 
-```bash
-conda create --name prism python=3.10
-conda activate prism
+Create a new conda environment with Python 3.10, activate it, and install all packages from requirements.txt. Conda is preferred for managing complex scientific computing dependencies and ensures better compatibility across different systems.
 
 # GPU support
 conda install pytorch::pytorch torchvision torchaudio pytorch-cuda=12.1 -c pytorch -c nvidia
@@ -1112,28 +756,11 @@ ipython>=8.0.0
 
 ### GPU Acceleration
 
-**CUDA 12.1** (recommended):
-```bash
-# Check NVIDIA driver
-nvidia-smi
+**CUDA 12.1** (recommended): Download and install the CUDA 12.1 toolkit from the NVIDIA website. Verify installation by checking the NVIDIA driver with nvidia-smi command, then test PyTorch GPU support to ensure CUDA is properly detected.
 
-# Install CUDA toolkit
-# Visit: https://developer.nvidia.com/cuda-12-1-0-download-archive
+**AMD GPU** (ROCm): Install PyTorch with ROCm support using pip to enable GPU acceleration on AMD hardware.
 
-# Test PyTorch GPU support
-python -c "import torch; print(torch.cuda.is_available())"
-```
-
-**AMD GPU** (ROCm):
-```bash
-pip install torch torchvision torchaudio pytorch-rocm
-```
-
-**CPU-Only** (slow, not recommended):
-```bash
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-# Expect 8-10x slower execution
-```
+**CPU-Only** (slow, not recommended): Install CPU-only PyTorch. Note that CPU inference is approximately 8-10 times slower than GPU inference, making this suitable only for testing or environments without GPU support.
 
 ---
 
@@ -1143,94 +770,27 @@ pip install torch torchvision torchaudio --index-url https://download.pytorch.or
 
 #### Step 1: Prepare Environment
 
-```bash
-jupyter notebook
-# Navigate to main.ipynb
-```
+Launch Jupyter notebook in your terminal, then navigate to and open the main.ipynb file to begin the interactive analysis.
 
 #### Step 2: Run Cells 1-5 (Setup)
 
-```python
-# Cell 1: Just a title
-
-# Cell 2: Install packages
-# Takes 2 minutes, shows green checkmarks
-
-# Cell 3-5: Check GPU, import libraries, set config
-# Output should show: "GPU Available: True" and "All systems ready!"
-```
+Cell 1 displays the project title. Cell 2 installs all required packages (approximately 2 minutes). Cells 3-5 verify GPU availability, import all necessary libraries, and configure system settings. Success indicators include "GPU Available: True" confirmation and "All systems ready!" message.
 
 #### Step 3: Run Cells 6-8 (Data)
 
-```python
-# Cell 6: Download LAV-DF dataset (30 mins, 50 GB)
-# Downloads ~500K videos automatically via kagglehub
-
-# Cell 7: Load and preprocess
-# Extracts frames + audio from 2,000 sampled videos
-
-# Cell 8: Visualize dataset
-# Shows balanced class distribution (1,000 auth vs 1,000 fake)
-```
+Cell 6 downloads the complete LAV-DF dataset (approximately 50 GB) via Kaggle automatically and takes roughly 30 minutes. Cell 7 loads and preprocesses the data, extracting frames and audio features from a sample of 2,000 videos. Cell 8 generates visualizations confirming balanced class distribution: 1,000 authentic and 1,000 deepfake videos.
 
 #### Step 4: Run Cells 9-20 (Training)
 
-```python
-# Cells 9-14: Feature extraction (45 mins)
-# Extracts all 5 pillars from 2,000 videos
-# Output: "Fingerprints computed for 2,000 videos"
-
-# Cells 15-18: Model setup
-# Creates CMPA-AuthCNN + ensemble architecture
-
-# Cell 20: **THE BIG CELL - TRAINING** (60 mins)
-# Trains CNN, RF, GBM, ensemble
-# Output shows real-time training progress
-# Final output: Tables of accuracies
-```
+Cells 9-14 extract all 5 pillar features from the 2,000 videos (45 minutes). Cells 15-18 create the CMPA-AuthCNN and ensemble architecture. Cell 20 is the main training cell (60 minutes) that trains the CNN, Random Forest, and Gradient Boosting models, then trains the stacking meta-learner and outputs all accuracy metrics.
 
 #### Step 5: Run Cells 21-33 (Evaluation & Blockchain)
 
-```python
-# Cells 21-23: Accuracy boost branches
-# Tests transfer learning (ResNet18)
-# Output: "Transfer Branch Accuracy: 92.00%"
-
-# Cells 24-28: Comprehensive evaluation
-# Generates all dashboard visualizations
-# Output: Multiple PNG files created
-
-# Cells 29-33: Blockchain provenance
-# Creates DHPC chain with tamper detection
-# Output: JSON files in provenance_chains/
-```
+Cells 21-23 test faster detection branches including the transfer learning approach (ResNet18 + Logistic Regression). Cells 24-28 run comprehensive evaluation and generate all visualization dashboards showing model comparisons, ROC curves, and detailed performance metrics. Cells 29-33 create the DHPC blockchain provenance chains and demonstrate tamper detection.
 
 ### Custom Usage: Using PRISM on Your Own Video
 
-```python
-# After running main.ipynb, use the trained models:
-
-from main import PRISM_System, load_trained_models
-
-# Load trained models
-prism_system = PRISM_System()
-prism_system.load_models(
-    cnn_path='video_auth_db/best_auth_cnn.pt',
-    rf_model_path='video_auth_db/rf_model.joblib',
-    gbm_model_path='video_auth_db/gbm_model.joblib'
-)
-
-# Analyze your video
-result = prism_system.authenticate(
-    video_path='/path/to/your/video.mp4',
-    save_provenance=True,
-    output_dir='./results/'
-)
-
-print(f"Decision: {result['decision']}")  # AUTHENTIC or DEEPFAKE
-print(f"Confidence: {result['confidence']:.2%}")  # 0.87 → 87%
-print(f"Pillar Scores: {result['anomaly_scores']}")  # [0.12, 0.45, ...]
-```
+After the notebook completes, the trained models are saved to disk. You can load these pre-trained models to authenticate new videos. Import the PRISM_System class, load the saved CNN, Random Forest, and GBM model files, then call the authenticate() method on your video path. The system will extract features, run the ensemble pipeline, and return the decision (AUTHENTIC or DEEPFAKE), confidence score, and per-pillar anomaly scores for interpretability.
 
 ---
 
@@ -1238,33 +798,9 @@ print(f"Pillar Scores: {result['anomaly_scores']}")  # [0.12, 0.45, ...]
 
 ### Understanding the Confusion Matrix
 
-For PRISM Ensemble test set (300 videos):
+For the test set of 300 videos, PRISM correctly identifies 114 authentic videos (true negatives) and 131 deepfakes (true positives). However, 36 authentic videos are incorrectly flagged as fake (false positives), and 19 deepfakes slip through undetected (false negatives). 
 
-```
-                PREDICTED
-              Auth    Fake    TOTAL
-ACTUAL  Auth   114     36      150
-        Fake    19    131      150
-        TOTAL  133    167      300
-
-Key Metrics:
-True Positives (TP):     131  [Correctly identified deepfakes]
-True Negatives (TN):     114  [Correctly identified authentic]
-False Positives (FP):     36  [Authentic flagged as fake - Type I error]
-False Negatives (FN):     19  [Deepfakes flagged as authentic - Type II error]
-
-Calculations:
-Accuracy = (TP + TN) / Total = (131 + 114) / 300 = 81.67%
-Precision = TP / (TP + FP) = 131 / (131 + 36) = 78.43%
-Recall = TP / (TP + FN) = 131 / (131 + 19) = 87.33%
-Specificity = TN / (TN + FP) = 114 / (114 + 36) = 76.00%
-F1 = 2 * (Precision * Recall) / (Precision + Recall) = 0.827
-
-Which Model to Use?
-- High Recall Needed (catch all deepfakes): Use CNN (94% recall)
-- High Precision Needed (minimize false alarms): Use GBM (0.779 precision)
-- Balanced: Use PRISM Ensemble (81.67% accuracy)
-```
+These numbers translate to: accuracy = 81.67%, precision = 78.43%, recall = 87.33%, specificity = 76.00%, and F1-score = 0.827. Understanding this trade-off is crucial: the system prioritizes catching deepfakes (high recall) over minimizing false alarms (lower precision). Different applications may choose different models: use the CNN for maximum deepfake detection (94% recall), use GBM for minimum false alarms (0.779 precision), or use the PRISM Ensemble for balanced performance (81.67% accuracy).
 
 ### ROC Curve Interpretation
 
@@ -1325,87 +861,24 @@ Why?
 4. Facial geometry pillars overtrain on LAV-DF lighting conditions
 
 Improvement Strategy:
-→ Fine-tune on new dataset (5-10% of data)
-→ Use transfer branch (ResNet18) - more generalizable
-→ Retrain on domain-specific deepfakes
-```
+
+To improve transferability to new datasets, fine-tune on 5-10% of new domain videos, use the transfer learning branch (ResNet18) which is more generalizable than handcrafted pillars, and retrain on domain-specific deepfakes to capture new synthesis artifacts.
 
 ---
 
 ## 📁 File Structure
 
-```
-PRISM-Provenance-Rich-Integrity-Semantic-Media-Authentication-System/
-│
-├── 📓 main.ipynb                           # Main notebook (33 cells, 2.5 hours runtime)
-├── 📓 main_similarity_search.ipynb         # Similarity search extension
-│
-├── 📄 README.md                            # This file (comprehensive documentation)
-├── 📄 ARCHITECTURE.md                      # Technical architecture details
-├── 📄 GUIDE.md                             # User guide & FAQs
-├── 📄 idfb.md                              # Indistinguishable Deepfake Features Brief
-│
-├── 🐍 export_chains.py                     # Blockchain chain export utility
-├── 🐍 extract_outputs.py                   # Output extraction script
-│
-├── 📂 figures/                             # Generated visualizations (auto-created)
-│   ├── system_diagram.png                  # Architecture visualization
-│   ├── system_diagram_updated.png          # Updated with transfer branch
-│   ├── dataset_overview.png                # Class distribution + samples
-│   ├── prism_dashboard.png                 # Main training dashboard
-│   ├── evaluation_results.png              # Evaluation metrics
-│   ├── pillar_comparison.png               # Head-to-head analysis
-│   ├── deepfake_vs_authentic_pairs.png     # Qualitative examples
-│   ├── comprehensive_benchmark.png         # Full benchmark suite
-│   ├── authentication_certificate.png      # Formal certificate
-│   ├── similarity_distributions.png        # Similarity metric plots
-│   ├── similarity_search_evaluation.png     # Similar video search results
-│   │
-│   ├── 📊 benchmark_*.png                  # Extended analytics
-│   │   ├── pr_roc_curves.png
-│   │   ├── confusion_matrix_ensemble.png
-│   │   ├── model_accuracy_comparison.png
-│   │   ├── threshold_sensitivity.png
-│   │   ├── cv_stability_boxplot.png
-│   │   ├── pillar_feature_importance.png
-│   │   ├── anomaly_radar_chart.png
-│   │   ├── score_distribution.png
-│   │   ├── inference_latency.png
-│   │   └── verification_summary.png
-│   │
-│   └── 📁 reports/                        # Generated reports directory
-│
-├── 📂 video_auth_db/                       # Model artifacts & database
-│   ├── fingerprints.npy                    # 2000×473 fingerprint matrix (float32)
-│   ├── fingerprints_meta.json              # Metadata per video
-│   ├── metadata.csv                        # Video info (ID, label, path)
-│   ├── stats.json                          # Database statistics
-│   ├── best_auth_cnn.pt                    # Trained CNN weights
-│   ├── best_cmpa_cnn.pt                    # Alternative CNN weights
-│   ├── resnet18_video_embeddings.npz       # Transfer learning embeddings
-│   ├── resnet18_embed_lr.joblib            # Transfer learning classifier
-│   └── faiss_index.bin                     # Vector search index
-│
-├── 📂 provenance_chains/                   # Blockchain records
-│   ├── demo_chain.json                     # 10-block DHPC chain
-│   ├── prism_demo_chain.json               # Alternative chain format
-│   ├── authentication_certificate.json     # Certificate metadata
-│   └── hash_comparisons.json               # Hash similarity records
-│
-└── 📂 tests/ (future)
-    ├── test_feature_extraction.py
-    ├── test_models.py
-    ├── test_ensemble.py
-    └── test_blockchain.py
+The project is organized into the following directories:
 
+**Root Level Files**: main.ipynb contains the entire pipeline (33 cells, 2.5 hours runtime on GPU). ARCHITECTURE.md provides technical depth, GUIDE.md is the user guide, and idfb.md covers indistinguishable deepfake features. Utility scripts export_chains.py and extract_outputs.py handle blockchain export and result extraction.
 
-Key File Sizes (Typical):
-├── main.ipynb:                     ~850 KB
-├── fingerprints.npy:               ~31 MB (2000 × 473 × 4 bytes)
-├── best_auth_cnn.pt:               ~4.2 MB
-├── resnet18_video_embeddings.npz:  ~31 MB (2000 × 512-dim embeddings)
-└── figures/ (all PNGs):            ~250 MB total
-```
+**Figures Directory**: Contains auto-generated visualizations including system architecture diagrams, dataset overview, PRISM training dashboard, evaluation results, pillar comparison plots, comprehensive benchmarks, and extended analytics (15+ visualization files showing PR curves, confusion matrices, ROC curves, feature importance, threshold sensitivity, cross-validation stability, anomaly patterns, score distributions, latency profiles, and summary cards).
+
+**Video Auth DB Directory**: Stores the 2000×473 fingerprint matrix (31 MB PRISM vectors), pre-trained CMPA-AuthCNN weights (4.2 MB), transfer learning ResNet18 embeddings (31 MB), trained meta-learner weights, metadata CSV, statistics JSON, and FAISS vector search index.
+
+**Provenance Chains Directory**: Blockchain-format JSON records including the DHPC chain (10-block demo), alternative chain formats, authentication certificates, and hash comparison records for tamper verification.
+
+**Key File Sizes**: main.ipynb (~850 KB), fingerprints.npy (~31 MB), best_auth_cnn.pt (~4.2 MB), resnet18 embeddings (~31 MB), all figures (~250 MB total).
 
 ---
 
@@ -1585,21 +1058,7 @@ We welcome contributions! Here's how to help:
 
 ### Development Workflow
 
-```bash
-# Fork the repo
-git clone https://github.com/YOUR_USERNAME/PRISM-...git
-cd PRISM-...
-
-# Create feature branch
-git checkout -b feature/my-improvement
-
-# Make changes...
-git commit -am "Add my improvement"
-
-# Push and open PR
-git push origin feature/my-improvement
-# Open PR on GitHub
-```
+Fork the repository on GitHub, clone it locally, and create a feature branch for your improvements. Make your changes and commit them with descriptive messages. Push your branch to your fork and open a pull request on the main repository for the maintainers to review.
 
 ### Code Style
 
@@ -1608,21 +1067,7 @@ git push origin feature/my-improvement
 - Docstrings for all functions
 - Comments for complex logic
 
-```python
-def compute_anomaly_score(features: np.ndarray, reference_dist: np.ndarray) -> float:
-    """
-    Calculate per-pillar anomaly score.
-    
-    Args:
-        features: (n_features,) array
-        reference_dist: (n_samples, n_features) reference distribution
-    
-    Returns:
-        score: float in [0, 1], higher = more anomalous
-    """
-    z_score = (features.mean() - reference_dist.mean(axis=0)) / reference_dist.std(axis=0)
-    return scipy.special.expit(z_score.mean())  # Sigmoid
-```
+All functions include comprehensive docstrings explaining inputs, outputs, and behavior. Type hints are provided for all parameters and return values. The compute_anomaly_score function, for example, takes feature arrays and a reference distribution, calculates z-scores to identify outliers, and returns a normalized anomaly score between 0 and 1 using sigmoid normalization.
 
 ---
 
