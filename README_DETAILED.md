@@ -403,21 +403,6 @@ audio.shape = (22050*30,)          # float32, normalized
 
 **Technology**: DCT (Discrete Cosine Transform) Perceptual Hash
 
-```python
-# Pseudo-code
-def extract_videohash(frames):
-    hashes = []
-    for frame in frames:
-        # DCT hash captures structural information
-        dct_matrix = dct(dct(frame, axis=0), axis=1)
-        hash_binary = (dct_matrix[:8, :8].flatten() > median).astype(int)
-        hashes.append(hash_binary)
-    
-    # Aggregate hashes
-    videohash_feature = np.mean(hashes, axis=0)  # (128,)
-    return videohash_feature
-```
-
 **What It Detects**:
 - Frame-level splicing or copy-paste
 - Compression artifacts from partial re-encoding
@@ -431,21 +416,6 @@ def extract_videohash(frames):
 **Purpose**: Detect audio splicing, voice synthesis, speaker inconsistency
 
 **Technology**: MFCC (Mel-Frequency Cepstral Coefficients) + Speaker Embeddings
-
-```python
-# Pseudo-code
-def extract_audio_fp(audio):
-    # MFCC features: perceptual representation of sound
-    mfcc = librosa.feature.mfcc(y=audio, sr=22050, n_mfcc=13)
-    mfcc_mean = np.mean(mfcc, axis=1)  # (13,)
-    
-    # Speaker embedding: unique voice signature
-    speaker_emb = resemblyzer.embed_utterance(audio)  # (256,)
-    
-    # Combine and normalize
-    audio_fp = np.concatenate([mfcc_mean[:13], speaker_emb[:115]])  # (128,)
-    return audio_fp
-```
 
 **What It Detects**:
 - Voice synthesis (unnatural prosody, missing micro-expressions in audio)
@@ -461,32 +431,6 @@ def extract_audio_fp(audio):
 
 **Technology**: InsightFace RetinaFace + Facial Landmarks Analysis
 
-```python
-# Pseudo-code
-def extract_geo_frta(frames, detector):
-    landmark_sequences = []
-    
-    for frame in frames:
-        # Detect face and extract 106 landmarks
-        faces = detector.detect(frame)
-        if faces:
-            landmarks = faces[0].landmark  # (106, 2)
-            
-            # Compute geometric features
-            face_width = max(landmarks[:, 0]) - min(landmarks[:, 0])
-            eye_distance = np.linalg.norm(
-                landmarks[38] - landmarks[46]  # Left eye - right eye
-            )
-            mouth_openness = landmarks[52, 1] - landmarks[56, 1]
-            
-            features = [face_width, eye_distance, mouth_openness, ...]
-            landmark_sequences.append(features)
-    
-    # Aggregate across frames
-    geo_features = np.concatenate(landmark_sequences)  # (128,)
-    return geo_features
-```
-
 **What It Detects**:
 - Asymmetrical face deformations unique to face-swap artifacts
 - Unnatural facial proportions (eye-to-face ratio off)
@@ -500,33 +444,6 @@ def extract_geo_frta(frames, detector):
 **Purpose**: Detect unnatural or jerky motion patterns
 
 **Technology**: Farneback Optical Flow
-
-```python
-# Pseudo-code
-def extract_motion(frames):
-    flows = []
-    
-    for i in range(len(frames) - 1):
-        # Compute optical flow
-        flow = cv2.calcOpticalFlowFarneback(
-            frames[i], frames[i+1], 
-            None, 0.5, 3, 15, 3, 5, 1.2, 0
-        )
-        
-        # Extract motion statistics
-        motion_magnitude = np.sqrt(flow[..., 0]**2 + flow[..., 1]**2)
-        motion_angle = np.arctan2(flow[..., 1], flow[..., 0])
-        
-        # Features
-        mag_mean = np.mean(motion_magnitude)
-        mag_std = np.std(motion_magnitude)
-        angle_consistency = np.std(motion_angle)
-        
-        flows.append([mag_mean, mag_std, angle_consistency, ...])
-    
-    motion_sig = np.concatenate(flows)  # (64,)
-    return motion_sig
-```
 
 **What It Detects**:
 - Sudden, unnatural motion (deepfake stitching points)
@@ -542,37 +459,6 @@ def extract_motion(frames):
 
 **Technology**: Temporal Correlation Analysis
 
-```python
-# Pseudo-code
-def extract_avsync(frames, audio):
-    # Extract mouth region from frames
-    mouth_regions = [extract_mouth_roi(f) for f in frames]
-    
-    # Compute mouth openness over time
-    mouth_openness = [
-        np.mean(cv2.Laplacian(m, cv2.CV_64F))
-        for m in mouth_regions
-    ]
-    
-    # Extract audio energy over time
-    audio_energy = librosa.feature.melspectrogram(
-        y=audio, sr=22050, n_mels=40
-    )
-    audio_energy_mean = np.mean(audio_energy, axis=0)
-    
-    # Compute correlation at different lags
-    correlations = []
-    for lag in range(-5, 6):
-        corr = np.corrcoef(
-            mouth_openness[max(0, lag):],
-            audio_energy_mean[:len(mouth_openness)-abs(lag)]
-        )[0, 1]
-        correlations.append(corr)
-    
-    avsync_features = np.array(correlations)  # (11 lags → padded to 20)
-    return avsync_features
-```
-
 **What It Detects**:
 - Lip-sync mismatches (lips move before/after audio)
 - Phase delays in deepfake audio synthesis
@@ -585,24 +471,7 @@ def extract_avsync(frames, audio):
 
 **Purpose**: Per-pillar abnormality detection for explainability
 
-```python
-# For each pillar, compute anomaly score
-def compute_anomaly_score(pillar_features, reference_distribution):
-    # How far is this feature from training distribution?
-    z_score = (pillar_features.mean() - reference_distribution.mean()) / reference_distribution.std()
-    anomaly_score = 1 / (1 + np.exp(-z_score))  # Sigmoid: 0-1
-    return anomaly_score
-
-# Final fingerprint
-fingerprint_473d = np.concatenate([
-    videohash_128,           # P1
-    audio_128,               # P2
-    geo_128,                 # P3
-    motion_64,               # P4
-    avsync_20,               # P5
-    anomaly_scores_5         # Explainability layer
-])
-```
+Each pillar computes an anomaly score by measuring how far the extracted features deviate from the training distribution. These scores (5 dimensions total) provide explainability—showing which pillars are flagging the video as anomalous. The final fingerprint combines all 5 pillars (468 dimensions) plus these 5 anomaly scores for a total of 473 dimensions.
 
 ---
 
